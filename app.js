@@ -6,6 +6,86 @@
   const ALL_MODULES = [...window.MODULES_CORE, ...window.MODULES_DISTRIBUTED];
   const MODULE_MAP = Object.fromEntries(ALL_MODULES.map(m => [m.id, m]));
   const QUIZ_MAP = Object.fromEntries(window.QUIZ_BANK.map(q => [q.id, q]));
+  const DOCS_LINKS = window.DOCS_RS_LINKS || {};
+
+  // Match qualified Rust paths (Type::item), datafusion-* crate names, or plain identifiers
+  const DOC_TOKEN_RE = /\b(?:datafusion(?:-[a-z]+)+|[A-Z][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]{2,})\b/g;
+
+  function makeDocAnchor(href, label, inline) {
+    const a = document.createElement("a");
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.className = inline ? "doc-link-inline" : "doc-link";
+    a.title = `Open docs.rs documentation for ${label}`;
+    return a;
+  }
+
+  function linkifyTextNode(textNode) {
+    const text = textNode.nodeValue;
+    if (!text) return;
+    DOC_TOKEN_RE.lastIndex = 0;
+    let last = 0;
+    let m;
+    let frag = null;
+    while ((m = DOC_TOKEN_RE.exec(text)) !== null) {
+      const tok = m[0];
+      let url = DOCS_LINKS[tok];
+      let label = tok;
+      if (!url && tok.includes("::")) {
+        // Fallback: if Type::member isn't anchored, link only the Type part
+        const [lhs, rhs] = tok.split("::");
+        if (DOCS_LINKS[lhs]) {
+          if (!frag) frag = document.createDocumentFragment();
+          if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+          const a = makeDocAnchor(DOCS_LINKS[lhs], lhs, true);
+          a.textContent = lhs;
+          frag.appendChild(a);
+          frag.appendChild(document.createTextNode("::" + rhs));
+          last = m.index + tok.length;
+          continue;
+        }
+      }
+      if (!url) continue;
+      if (!frag) frag = document.createDocumentFragment();
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      const a = makeDocAnchor(url, label, true);
+      a.textContent = tok;
+      frag.appendChild(a);
+      last = m.index + tok.length;
+    }
+    if (frag) {
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      textNode.replaceWith(frag);
+    }
+  }
+
+  function linkifyDocsRs(rootEl) {
+    if (!rootEl || !Object.keys(DOCS_LINKS).length) return;
+    const targets = rootEl.querySelectorAll("code, .arch-pill");
+    targets.forEach(el => {
+      if (el.dataset.docLinked) return;
+      if (el.closest("a, button, pre, .quiz-code, .stage-diagram")) return;
+      el.dataset.docLinked = "1";
+
+      const raw = el.textContent.trim();
+      // Exact whole-span match (also tolerating trailing () or (args) call syntax)
+      const stripped = raw.replace(/\([^)]*\)$/, "").replace(/^&/, "").trim();
+      if (el.tagName === "CODE" && DOCS_LINKS[stripped]) {
+        const a = makeDocAnchor(DOCS_LINKS[stripped], stripped, false);
+        el.parentNode.insertBefore(a, el);
+        a.appendChild(el);
+        return;
+      }
+
+      // Compound expression or arch-pill: link matching symbols inside text nodes
+      const textNodes = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) textNodes.push(n);
+      textNodes.forEach(linkifyTextNode);
+    });
+  }
 
   const defaultState = () => ({
     completedModules: {},      // { m1: true }
@@ -51,6 +131,10 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function formatInlineCode(str) {
+    return escapeHtml(str).replace(/`([^`]+)`/g, "<code>$1</code>");
   }
 
   // Deterministic shuffle for order-type questions so they never start solved
@@ -221,6 +305,7 @@
     else if (r.view === "capstone") renderCapstone(main);
     else if (r.view === "labs") renderLabs(main);
 
+    linkifyDocsRs(main);
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
@@ -239,6 +324,7 @@
           <span class="badge core">DataFusion 53.1 / 55</span>
           <span class="badge dist">DataFusion Distributed 4.0 / pre-5.0</span>
           <span class="badge quiz">72 Diagnostic Quizzes</span>
+          <span class="badge">Live docs.rs API Links</span>
         </div>
         <h1>Apache DataFusion &amp; DataFusion Distributed Mastery</h1>
         <p class="lede">
@@ -411,6 +497,7 @@
         <div class="chips" style="margin-top:0.85rem">
           ${mod.tags.map(t => `<span class="badge">${escapeHtml(t)}</span>`).join("")}
         </div>
+        <div class="docs-hint">Tip: Dotted-underlined DataFusion structs, traits, enums &amp; functions link directly to <strong>docs.rs</strong>.</div>
       </header>
 
       ${mod.sections.map(sec => `
@@ -485,7 +572,10 @@
     // Mount simulators
     (mod.simulators || []).forEach(simId => {
       const mountEl = main.querySelector(`[data-sim-mount="${simId}"]`);
-      if (mountEl && window.SIMULATORS[simId]) window.SIMULATORS[simId].mount(mountEl);
+      if (mountEl && window.SIMULATORS[simId]) {
+        window.SIMULATORS[simId].mount(mountEl);
+        new MutationObserver(() => linkifyDocsRs(mountEl)).observe(mountEl, { childList: true, subtree: true });
+      }
     });
 
     // Mount module quiz
@@ -632,7 +722,7 @@
             <span class="badge">Confidence: ${escapeHtml(saved.confidence)}</span>
             ${isCalibAlert ? `<span class="badge bad">⚠ Calibration Alert — High Confidence Miss!</span>` : ""}
           </div>
-          <div>${escapeHtml(q.explanation)}</div>
+          <div>${formatInlineCode(q.explanation)}</div>
           <div class="fb-cite">Source: ${escapeHtml(q.citation)}</div>
         </div>
       `;
@@ -650,7 +740,7 @@
             ${q.tags.slice(0, 3).map(t => `<span class="badge">${escapeHtml(t)}</span>`).join("")}
           </div>
         </div>
-        <div class="quiz-prompt">${escapeHtml(q.prompt)}</div>
+        <div class="quiz-prompt">${formatInlineCode(q.prompt)}</div>
         ${q.code ? `<div class="quiz-code">${escapeHtml(q.code)}</div>` : ""}
         ${bodyHtml}
         <div class="quiz-bar">
@@ -764,6 +854,7 @@
     const newCard = temp.firstElementChild;
     oldCard.replaceWith(newCard);
     bindQuestionEvents(newCard, [q], onStateChange, opts);
+    linkifyDocsRs(newCard);
     if (opts.onCardUpdate) opts.onCardUpdate();
   }
 
@@ -1020,7 +1111,10 @@
     `;
     sims.forEach(sim => {
       const mountEl = main.querySelector(`[data-sim-mount="${sim.id}"]`);
-      if (mountEl) sim.mount(mountEl);
+      if (mountEl) {
+        sim.mount(mountEl);
+        new MutationObserver(() => linkifyDocsRs(mountEl)).observe(mountEl, { childList: true, subtree: true });
+      }
     });
   }
 

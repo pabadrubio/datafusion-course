@@ -1567,3 +1567,37 @@ svg.viz-svg .ln-bad { stroke: var(--bad); stroke-width: 1.8; fill: none; stroke-
   }
 }
 
+/* ==================== DOCS.RS API SYMBOL LINKS ==================== */
+a.doc-link {
+  text-decoration: none;
+  color: inherit;
+}
+a.doc-link > code {
+  color: var(--core);
+  border-bottom: 1px dotted color-mix(in srgb, var(--core) 68%, transparent);
+  border-radius: 4px 4px 1px 1px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+a.doc-link:hover > code,
+a.doc-link:focus-visible > code {
+  background: var(--core-bg);
+  border-bottom-style: solid;
+  border-bottom-color: var(--core);
+}
+a.doc-link-inline {
+  color: var(--core);
+  text-decoration: none;
+  border-bottom: 1px dotted color-mix(in srgb, var(--core) 68%, transparent);
+}
+a.doc-link-inline:hover,
+a.doc-link-inline:focus-visible {
+  border-bottom-style: solid;
+  border-bottom-color: var(--core);
+}
+.docs-hint {
+  margin-top: 0.7rem;
+  font-family: var(--f-display);
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+
